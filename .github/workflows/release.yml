@@ -263,6 +263,7 @@ jobs:
         run: |
           set -eu
           mkdir -p out
+          set +e
           docker run --rm --platform "${{ matrix.platform }}" \
             -v "$PWD:/work" -w /work "${{ matrix.image }}" \
             sh -c '
@@ -273,7 +274,13 @@ jobs:
               chown -R builder /work
               runuser -u builder -- env HOME=/home/builder PKGDEST=/work/out \
                 sh -c "cd /work && makepkg -f --noconfirm"
-            '
+            ' > build.log 2>&1
+          rc=$?
+          cat build.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::$(tail -n 20 build.log | tr '\n' '|')"
+            exit "$rc"
+          fi
           chmod -R a+rX out
       - uses: actions/upload-artifact@v4
         with:
@@ -303,17 +310,23 @@ jobs:
         run: |
           set -eu
           mkdir -p out
+          set +e
           docker run --rm --platform "${{ matrix.platform }}" \
             -e VERSION="$VERSION" -v "$PWD:/work" -w /work alpine:3.22 \
             sh -c '
               set -eu
               apk add --no-cache alpine-sdk linux-headers
-              adduser -D builder 2>/dev/null || true
-              addgroup builder abuild 2>/dev/null || true
-              chown -R builder /work
-              su - builder -c "abuild-keygen -a -n && cd /work && REPODEST=/tmp/apk abuild -r"
-              find /tmp/apk -name 'box-*.apk' -exec cp {} /work/out/ \;
-            '
+              export PACKAGER="box <box@localhost>"
+              abuild-keygen -a -i -n
+              SRCDEST=/tmp/src REPODEST=/tmp/apk abuild -F -r
+              find /tmp/apk -name "box-*.apk" -exec cp {} /work/out/ \;
+            ' > build.log 2>&1
+          rc=$?
+          cat build.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::$(tail -n 20 build.log | tr '\n' '|')"
+            exit "$rc"
+          fi
           mv "out/box-${VERSION}-r0.apk" "out/box-${VERSION}-r0-${{ matrix.arch }}.apk"
           chmod -R a+rX out
       - uses: actions/upload-artifact@v4
