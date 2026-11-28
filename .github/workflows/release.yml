@@ -202,6 +202,8 @@ jobs:
           mkdir -p "$top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
           cp "box-$VERSION/box" "$top/SOURCES/box"
           cat > "$top/SPECS/box.spec" <<EOF
+          %global debug_package %{nil}
+          %global _build_id_links none
           Name: box
           Version: ${VERSION}
           Release: 1
@@ -219,7 +221,7 @@ jobs:
           install -m644 $PWD/README.md $PWD/LICENSE %{buildroot}/usr/share/doc/box/
           %files
           /usr/bin/box
-          /usr/share/man/man1/box.1
+          /usr/share/man/man1/box.1*
           /usr/share/doc/box/README.md
           /usr/share/doc/box/LICENSE
           EOF
