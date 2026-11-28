@@ -24,14 +24,20 @@ jobs:
           version=${TAG#v}
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+          want=$(git rev-parse HEAD)
           url="https://github.com/Dacraezy1/box/archive/v${version}/box-${version}.tar.gz"
-          for i in $(seq 1 12); do
+          got=""
+          for i in $(seq 1 24); do
             if curl -fsSL "$url" -o "/tmp/box-${version}.tar.gz"; then
-              break
+              got=$(gzip -dc "/tmp/box-${version}.tar.gz" | git get-tar-commit-id 2>/dev/null || true)
+              if [ "$got" = "$want" ]; then
+                break
+              fi
             fi
             sleep 5
           done
           test -s "/tmp/box-${version}.tar.gz"
+          test "$got" = "$want"
           sha256=$(sha256sum "/tmp/box-${version}.tar.gz" | cut -d' ' -f1)
           sha512=$(sha512sum "/tmp/box-${version}.tar.gz" | cut -d' ' -f1)
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
@@ -306,7 +312,7 @@ jobs:
               addgroup builder abuild 2>/dev/null || true
               chown -R builder /work
               su - builder -c "abuild-keygen -a -n && cd /work && REPODEST=/tmp/apk abuild -r"
-              cp /tmp/apk/*/*/box-*.apk /work/out/
+              find /tmp/apk -name 'box-*.apk' -exec cp {} /work/out/ \;
             '
           mv "out/box-${VERSION}-r0.apk" "out/box-${VERSION}-r0-${{ matrix.arch }}.apk"
           chmod -R a+rX out
