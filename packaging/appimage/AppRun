@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# AppRun for the box AppImage.  The runtime exports APPDIR; fall back to the
+# script's own directory when the AppDir is run directly.
+
+set -eu
+
+if [ -n "${APPDIR:-}" ]; then
+	exec "$APPDIR/usr/bin/box" "$@"
+fi
+exec "$(dirname "$0")/usr/bin/box" "$@"

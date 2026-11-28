@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=box
+Comment=Run a command in a Linux namespace sandbox
+Exec=box
+Icon=box
+Terminal=true
+Categories=System;Security;

@@ -1,0 +1,103 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  glibc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: make
+      - name: install layout
+        run: |
+          make DESTDIR="$PWD/pkg" PREFIX=/usr install
+          test -x pkg/usr/bin/box
+          test -f pkg/usr/share/man/man1/box.1
+          test -f pkg/usr/share/doc/box/README.md
+          test -f pkg/usr/share/doc/box/LICENSE
+      - name: man page
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y groff
+          groff -man -Tascii -ww man/box.1 > /dev/null
+      - name: test
+        run: |
+          make box tests/probe
+          set +e
+          BOX="$PWD/box" PROBE="$PWD/tests/probe" sh tests/test_sandbox.sh
+          rc=$?
+          if [ "$rc" -eq 77 ]; then
+            echo "::warning::isolation tests skipped: unprivileged namespaces unavailable"
+            exit 0
+          fi
+          exit "$rc"
+
+  musl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: build
+        run: make CC=musl-gcc LDFLAGS=-static
+      - name: test
+        run: |
+          make box tests/probe CC=musl-gcc LDFLAGS=-static
+          set +e
+          BOX="$PWD/box" PROBE="$PWD/tests/probe" sh tests/test_sandbox.sh
+          rc=$?
+          if [ "$rc" -eq 77 ]; then
+            echo "::warning::isolation tests skipped: unprivileged namespaces unavailable"
+            exit 0
+          fi
+          exit "$rc"
+
+  alpine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build in alpine
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src alpine:3.22 sh -c '
+            set -eu
+            apk add --no-cache build-base linux-headers
+            make
+            make static
+          '
+
+  aarch64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools groff
+      - name: build
+        run: make
+      - name: man page
+        run: groff -man -Tascii -ww man/box.1 > /dev/null
+      - name: test
+        run: |
+          make box tests/probe
+          set +e
+          BOX="$PWD/box" PROBE="$PWD/tests/probe" sh tests/test_sandbox.sh
+          rc=$?
+          if [ "$rc" -eq 77 ]; then
+            echo "::warning::isolation tests skipped: unprivileged namespaces unavailable"
+            exit 0
+          fi
+          exit "$rc"
+      - name: musl build
+        run: make clean && make CC=musl-gcc LDFLAGS=-static
+      - name: musl test
+        run: |
+          make box tests/probe CC=musl-gcc LDFLAGS=-static
+          set +e
+          BOX="$PWD/box" PROBE="$PWD/tests/probe" sh tests/test_sandbox.sh
+          rc=$?
+          if [ "$rc" -eq 77 ]; then
+            echo "::warning::isolation tests skipped: unprivileged namespaces unavailable"
+            exit 0
+          fi
+          exit "$rc"

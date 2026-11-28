@@ -1,0 +1,217 @@
+.TH BOX 1 "2026-11-28" "box 0.1.0" "User Commands"
+.SH NAME
+box \- run a command in a Linux namespace sandbox
+.SH SYNOPSIS
+.B box
+.RI [ options ]
+.RB [ \-\- ]
+.I command
+.RI [ args ...]
+.SH DESCRIPTION
+.B box
+runs one command with its own user, mount, PID, UTS and IPC namespaces, an
+optional network namespace, read-only or tmpfs mounts, cgroup v2 resource
+limits and a seccomp-bpf syscall filter.  It does not require root; the
+namespaces are created through an unprivileged user namespace.
+.PP
+The command is PID 1 in the new PID namespace and sees a freshly mounted
+.BR proc (5),
+so host processes are not visible.  Mounts are made private before any bind
+mount, so changes never propagate back to the host.
+.PP
+Options must appear before the command.  Use
+.B \-\-
+when the command or its first argument begins with a dash.
+.SH OPTIONS
+.TP
+.B \-\-no\-net
+Create a network namespace.  Only the loopback interface exists, and it is
+left down.
+.TP
+.B \-\-ro\-home
+Bind
+.B $HOME
+onto itself and mark it read-only, including nested mounts.
+.TP
+.B \-\-hide\-ssh
+Cover
+.IR ~/.ssh ,
+.I ~/.gnupg
+and
+.I ~/.aws
+with empty read-only tmpfs mounts.  Directories that do not exist are
+skipped.
+.TP
+.BI \-\-rw " path"
+Bind
+.I path
+read-write.  Path operations are applied in command-line order after
+.BR \-\-ro\-home ,
+so this creates writable exceptions inside a read-only home.
+.TP
+.BI \-\-ro " path"
+Bind
+.I path
+read-only.
+.TP
+.BI \-\-tmpfs " path"
+Mount an empty tmpfs on
+.IR path .
+.TP
+.BI \-\-mem " MB"
+Set
+.I memory.max
+for the sandbox cgroup.  Requires a delegated cgroup v2 subtree; see
+.BR "SECURITY CONSIDERATIONS" .
+.TP
+.BI \-\-cpu " percent"
+Set
+.I cpu.max
+to the given percentage (1 to 100) of one CPU, using a 100 ms period.
+.TP
+.BI \-\-timeout " seconds"
+Kill the command with
+.B SIGKILL
+after the given wall-clock time.  The exit status is 124.
+.TP
+.B \-\-env\-clean
+Execute the command with a minimal environment containing only
+.BR PATH ,
+.BR HOME ,
+.BR TERM ,
+.B LANG
+and
+.BR USER .
+.TP
+.BR \-h ", " \-\-help
+Print usage and exit.
+.TP
+.BR \-v ", " \-\-version
+Print the version and exit.
+.SH EXIT STATUS
+.TP
+.B 0\-255
+The command's own exit status.
+.TP
+.B 124
+The
+.B \-\-timeout
+expired.
+.TP
+.B 125
+.B box
+failed to set up the sandbox.  The command was not executed.
+.TP
+.B 126
+The command could not be executed.
+.TP
+.B 127
+The command was not found.
+.TP
+.B 159
+The command was killed by
+.B SIGSYS
+after attempting a blocked syscall.
+.PP
+If the command is killed by another signal,
+.B box
+returns 128 plus the signal number.
+.SH EXAMPLES
+Run a build without network access:
+.PP
+.RS 4
+.EX
+box \-\-no\-net \-\- make
+.EE
+.RE
+.PP
+Keep the home directory read-only except for one project, and hide
+credentials:
+.PP
+.RS 4
+.EX
+box \-\-ro\-home \-\-hide\-ssh \-\-rw "$HOME/src/project" \-\- \e
+    make \-C "$HOME/src/project"
+.EE
+.RE
+.PP
+Use a throwaway
+.I /tmp
+and a two-minute limit:
+.PP
+.RS 4
+.EX
+box \-\-tmpfs /tmp \-\-timeout 120 \-\- ./run\-tests.sh
+.EE
+.RE
+.PP
+Apply memory and CPU limits inside a delegated systemd scope:
+.PP
+.RS 4
+.EX
+systemd\-run \-\-user \-\-scope \-p Delegate=yes \-\- \e
+    box \-\-mem 512 \-\-cpu 50 \-\- python3 analyze.py
+.EE
+.RE
+.SH SECURITY CONSIDERATIONS
+.B box
+is a barrier against accidental writes, credential reads and network access.
+It is not a container runtime and not a virtual machine.
+.PP
+The root filesystem is not made read-only.
+.I /etc
+and
+.I /var
+remain visible, and any path the calling user can write remains writable
+unless it is covered by
+.BR \-\-ro ,
+.B \-\-ro\-home
+or
+.BR \-\-tmpfs .
+The host
+.I /sys
+and
+.I /dev
+are shared; interface names and devices are still visible.
+Files created inside the sandbox belong to the caller's host UID.
+.PP
+The seccomp filter blocks
+.BR ptrace ,
+.BR kexec_load ,
+.BR init_module ,
+.BR finit_module ,
+.BR bpf ,
+.BR mount ,
+.BR umount2 ,
+.BR reboot ,
+.BR swapon
+and
+.BR swapoff .
+A blocked syscall kills the command with
+.BR SIGSYS ;
+it cannot be caught because
+.BR execve (2)
+resets signal handlers.
+.PP
+cgroup limits require a delegated cgroup v2 subtree owned by the calling
+user.  A transient systemd scope is one way to obtain one:
+.PP
+.RS 4
+.EX
+systemd\-run \-\-user \-\-scope \-p Delegate=yes \-\- \e
+    box \-\-mem 256 \-\- command
+.EE
+.RE
+.PP
+If the limit cannot be applied,
+.B box
+refuses to run the command.  Do not run untrusted code as root; the sandbox
+does not make root safe.
+.SH AUTHORS
+Dacraezy1.
+.SH SEE ALSO
+.BR bwrap (1),
+.BR unshare (1),
+.BR systemd\-run (1),
+.BR seccomp (2),
+.BR cgroups (7)

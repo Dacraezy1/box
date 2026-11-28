@@ -1,0 +1,346 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      sha256: ${{ steps.meta.outputs.sha256 }}
+      sha512: ${{ steps.meta.outputs.sha512 }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          version=${TAG#v}
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          url="https://github.com/Dacraezy1/box/archive/refs/tags/v${version}.tar.gz"
+          for i in $(seq 1 12); do
+            if curl -fsSL "$url" -o "/tmp/box-${version}.tar.gz"; then
+              break
+            fi
+            sleep 5
+          done
+          test -s "/tmp/box-${version}.tar.gz"
+          sha256=$(sha256sum "/tmp/box-${version}.tar.gz" | cut -d' ' -f1)
+          sha512=$(sha512sum "/tmp/box-${version}.tar.gz" | cut -d' ' -f1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "sha512=$sha512" >> "$GITHUB_OUTPUT"
+
+          mkdir -p dist
+          sed -e "s/^pkgver=.*/pkgver=${version}/" \
+              -e "s/^sha256sums=.*/sha256sums=('${sha256}')/" \
+              packaging/arch/PKGBUILD > dist/PKGBUILD
+          sed -e "s/^pkgver=.*/pkgver=${version}/" \
+              -e "s/^sha512sums=.*/sha512sums=\"${sha512}  box-${version}.tar.gz\"/" \
+              packaging/alpine/APKBUILD > dist/APKBUILD
+
+          cat > "dist/box-${version}.ebuild" <<'EOF'
+          # Copyright 1999-2026 Gentoo Authors
+          # Distributed under the terms of the GNU General Public License v2
+          # SPDX-License-Identifier: GPL-3.0-or-later
+
+          EAPI=8
+
+          inherit toolchain-funcs
+
+          DESCRIPTION="Linux namespace sandbox for running commands"
+          HOMEPAGE="https://github.com/Dacraezy1/box"
+          SRC_URI="https://github.com/Dacraezy1/box/archive/v${PV}.tar.gz -> ${P}.tar.gz"
+          S="${WORKDIR}/box-${PV}"
+
+          LICENSE="GPL-3.0-or-later"
+          SLOT="0"
+          KEYWORDS="~amd64 ~arm64"
+
+          src_compile() {
+              emake CC="$(tc-getCC)"
+          }
+
+          src_install() {
+              emake DESTDIR="${D}" PREFIX="/usr" install
+          }
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packaging-files
+          path: dist/*
+
+  binary:
+    needs: metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: build
+        run: make CC=musl-gcc LDFLAGS=-static VERSION="$VERSION"
+      - name: tarball
+        run: |
+          set -eu
+          stage="box-$VERSION"
+          mkdir -p "$stage/man"
+          cp box README.md LICENSE "$stage/"
+          cp man/box.1 "$stage/man/"
+          tar -czf "box-$VERSION-linux-${{ matrix.arch }}.tar.gz" "$stage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.arch }}
+          path: box-$VERSION-linux-${{ matrix.arch }}.tar.gz
+
+  appimage:
+    needs: [metadata, binary]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-${{ matrix.arch }}
+      - name: AppDir
+        run: |
+          set -eu
+          tar xzf "box-$VERSION-linux-${{ matrix.arch }}.tar.gz"
+          mkdir -p AppDir/usr/bin AppDir/usr/share/man/man1
+          install -m755 "box-$VERSION/box" AppDir/usr/bin/box
+          install -m644 "box-$VERSION/man/box.1" AppDir/usr/share/man/man1/box.1
+          install -m755 packaging/appimage/AppRun AppDir/AppRun
+          install -m644 packaging/appimage/box.desktop AppDir/box.desktop
+          install -m644 packaging/appimage/box.svg AppDir/box.svg
+      - name: appimagetool
+        run: |
+          set -eu
+          curl -fsSL -o appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage"
+          chmod +x appimagetool
+          ARCH="${{ matrix.arch }}" ./appimagetool --appimage-extract-and-run AppDir \
+            "box-$VERSION-${{ matrix.arch }}.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage-${{ matrix.arch }}
+          path: box-$VERSION-${{ matrix.arch }}.AppImage
+
+  packages:
+    needs: [metadata, binary]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            rpm_arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            deb_arch: arm64
+            rpm_arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y rpm
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-${{ matrix.arch }}
+      - name: unpack
+        run: tar xzf "box-$VERSION-linux-${{ matrix.arch }}.tar.gz"
+      - name: deb
+        run: |
+          set -eu
+          root="deb/box_${VERSION}_${{ matrix.deb_arch }}"
+          mkdir -p "$root/DEBIAN" "$root/usr/bin" \
+                   "$root/usr/share/man/man1" "$root/usr/share/doc/box"
+          install -m755 "box-$VERSION/box" "$root/usr/bin/box"
+          install -m644 man/box.1 "$root/usr/share/man/man1/box.1"
+          install -m644 README.md LICENSE "$root/usr/share/doc/box/"
+          cat > "$root/DEBIAN/control" <<EOF
+          Package: box
+          Version: ${VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: ${{ matrix.deb_arch }}
+          Maintainer: Dacraezy1 <younesaouzal18@gmail.com>
+          Description: Linux namespace sandbox for running commands
+           box runs a command with its own namespaces, mount view, cgroup limits
+           and seccomp filter. It does not require root.
+          EOF
+          dpkg-deb --build --root-owner-group "$root" \
+            "box_${VERSION}_${{ matrix.deb_arch }}.deb"
+      - name: rpm
+        run: |
+          set -eu
+          top="$PWD/rpmbuild"
+          mkdir -p "$top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+          cp "box-$VERSION/box" "$top/SOURCES/box"
+          cat > "$top/SPECS/box.spec" <<EOF
+          Name: box
+          Version: ${VERSION}
+          Release: 1
+          Summary: Linux namespace sandbox for running commands
+          License: GPL-3.0-or-later
+          URL: https://github.com/Dacraezy1/box
+          BuildArch: ${{ matrix.rpm_arch }}
+          %description
+          box runs a command with its own namespaces, mount view, cgroup limits
+          and seccomp filter. It does not require root.
+          %install
+          mkdir -p %{buildroot}/usr/bin %{buildroot}/usr/share/man/man1 %{buildroot}/usr/share/doc/box
+          install -m755 %{_sourcedir}/box %{buildroot}/usr/bin/box
+          install -m644 $PWD/man/box.1 %{buildroot}/usr/share/man/man1/box.1
+          install -m644 $PWD/README.md $PWD/LICENSE %{buildroot}/usr/share/doc/box/
+          %files
+          /usr/bin/box
+          /usr/share/man/man1/box.1
+          /usr/share/doc/box/README.md
+          /usr/share/doc/box/LICENSE
+          EOF
+          rpmbuild -bb --define "_topdir $top" "$top/SPECS/box.spec"
+          cp "$top/RPMS/${{ matrix.rpm_arch }}/box-${VERSION}-1.${{ matrix.rpm_arch }}.rpm" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: |
+            box_${{ env.VERSION }}_${{ matrix.deb_arch }}.deb
+            box-${{ env.VERSION }}-1.${{ matrix.rpm_arch }}.rpm
+
+  arch:
+    needs: metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            platform: linux/amd64
+            image: archlinux:base-devel
+            runner: ubuntu-latest
+          - arch: aarch64
+            platform: linux/arm64
+            image: menci/archlinuxarm:latest
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaging-files
+      - name: build
+        run: |
+          set -eu
+          mkdir -p out
+          docker run --rm --platform "${{ matrix.platform }}" \
+            -v "$PWD:/work" -w /work "${{ matrix.image }}" \
+            sh -c '
+              set -eu
+              command -v makepkg >/dev/null 2>&1 || \
+                pacman -Syu --noconfirm --needed base-devel
+              useradd -m builder 2>/dev/null || true
+              chown -R builder /work
+              su builder -c "cd /work && makepkg -f --noconfirm"
+              cp /work/*.pkg.tar.zst /work/out/
+            '
+          chmod -R a+rX out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-${{ matrix.arch }}
+          path: out/*.pkg.tar.zst
+
+  alpine:
+    needs: metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: aarch64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packaging-files
+      - name: build
+        run: |
+          set -eu
+          mkdir -p out
+          docker run --rm --platform "${{ matrix.platform }}" \
+            -e VERSION="$VERSION" -v "$PWD:/work" -w /work alpine:3.22 \
+            sh -c '
+              set -eu
+              apk add --no-cache alpine-sdk linux-headers
+              adduser -D builder
+              chown -R builder /work
+              su builder -c "abuild-keygen -a -n && cd /work && abuild -r"
+              cp /home/builder/packages/*/*.apk /work/out/
+            '
+          mv "out/box-${VERSION}-r0.apk" "out/box-${VERSION}-r0-${{ matrix.arch }}.apk"
+          chmod -R a+rX out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alpine-${{ matrix.arch }}
+          path: out/*.apk
+
+  release:
+    needs: [metadata, binary, appimage, packages, arch, alpine]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: checksums
+        run: |
+          set -eu
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+      - name: notes
+        run: |
+          set -eu
+          sed "s/@VERSION@/${VERSION}/g" .github/RELEASE.md > notes.md
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" artifacts/* \
+              --title "box $VERSION" --notes-file notes.md
+          fi

@@ -1,0 +1,17 @@
+AGENTS.md
+
+# build output
+/box
+/tests/probe
+*.o
+*.d
+
+# packaging output
+/pkg/
+/src/pkg/
+/src/*.tar.gz
+*.pkg.tar.zst
+*.apk
+*.deb
+*.rpm
+*.AppImage

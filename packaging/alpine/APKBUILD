@@ -1,0 +1,22 @@
+# Maintainer: Dacraezy1 <younesaouzal18@gmail.com>
+pkgname=box
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="Linux namespace sandbox for running commands"
+url="https://github.com/Dacraezy1/box"
+arch="x86_64 aarch64"
+license="GPL-3.0-or-later"
+makedepends="build-base linux-headers"
+source="$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$pkgname-$pkgver.tar.gz"
+builddir="$srcdir/$pkgname-$pkgver"
+sha512sums="SKIP"
+
+build() {
+	cd "$builddir"
+	make
+}
+
+package() {
+	cd "$builddir"
+	make DESTDIR="$pkgdir" PREFIX=/usr install
+}
