@@ -269,7 +269,7 @@ jobs:
             sh -c '
               set -eu
               (command -v makepkg && command -v gcc && command -v make && command -v fakeroot && command -v bsdtar) >/dev/null 2>&1 || \
-                pacman -Syu --noconfirm --needed base-devel
+                pacman --disable-sandbox -Syu --noconfirm --needed base-devel
               useradd -m builder 2>/dev/null || true
               chown -R builder /work
               runuser -u builder -- env HOME=/home/builder PKGDEST=/work/out \
@@ -278,7 +278,8 @@ jobs:
           rc=$?
           cat build.log
           if [ "$rc" -ne 0 ]; then
-            echo "::error::$(tail -n 20 build.log | tr '\n' '|')"
+            err=$(tr -d '\r' < build.log | tail -n 15 | tr '\n' '|')
+            echo "::error::${err}"
             exit "$rc"
           fi
           chmod -R a+rX out
@@ -317,14 +318,16 @@ jobs:
               set -eu
               apk add --no-cache alpine-sdk linux-headers
               export PACKAGER="box <box@localhost>"
-              abuild-keygen -a -i -n
+              abuild-keygen -a -n
+              cp /root/.abuild/*.rsa.pub /etc/apk/keys/
               SRCDEST=/tmp/src REPODEST=/tmp/apk abuild -F -r
               find /tmp/apk -name "box-*.apk" -exec cp {} /work/out/ \;
             ' > build.log 2>&1
           rc=$?
           cat build.log
           if [ "$rc" -ne 0 ]; then
-            echo "::error::$(tail -n 20 build.log | tr '\n' '|')"
+            err=$(tr -d '\r' < build.log | tail -n 15 | tr '\n' '|')
+            echo "::error::${err}"
             exit "$rc"
           fi
           mv "out/box-${VERSION}-r0.apk" "out/box-${VERSION}-r0-${{ matrix.arch }}.apk"
