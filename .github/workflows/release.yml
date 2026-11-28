@@ -24,7 +24,7 @@ jobs:
           version=${TAG#v}
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-          url="https://github.com/Dacraezy1/box/archive/refs/tags/v${version}.tar.gz"
+          url="https://github.com/Dacraezy1/box/archive/v${version}/box-${version}.tar.gz"
           for i in $(seq 1 12); do
             if curl -fsSL "$url" -o "/tmp/box-${version}.tar.gz"; then
               break
@@ -105,7 +105,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.arch }}
-          path: box-$VERSION-linux-${{ matrix.arch }}.tar.gz
+          path: box-${{ env.VERSION }}-linux-${{ matrix.arch }}.tar.gz
 
   appimage:
     needs: [metadata, binary]
@@ -146,7 +146,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: appimage-${{ matrix.arch }}
-          path: box-$VERSION-${{ matrix.arch }}.AppImage
+          path: box-${{ env.VERSION }}-${{ matrix.arch }}.AppImage
 
   packages:
     needs: [metadata, binary]
@@ -259,12 +259,12 @@ jobs:
             -v "$PWD:/work" -w /work "${{ matrix.image }}" \
             sh -c '
               set -eu
-              command -v makepkg >/dev/null 2>&1 || \
+              (command -v makepkg && command -v gcc && command -v make && command -v fakeroot && command -v bsdtar) >/dev/null 2>&1 || \
                 pacman -Syu --noconfirm --needed base-devel
               useradd -m builder 2>/dev/null || true
               chown -R builder /work
-              su builder -c "cd /work && makepkg -f --noconfirm"
-              cp /work/*.pkg.tar.zst /work/out/
+              runuser -u builder -- env HOME=/home/builder PKGDEST=/work/out \
+                sh -c "cd /work && makepkg -f --noconfirm"
             '
           chmod -R a+rX out
       - uses: actions/upload-artifact@v4
@@ -300,10 +300,11 @@ jobs:
             sh -c '
               set -eu
               apk add --no-cache alpine-sdk linux-headers
-              adduser -D builder
+              adduser -D builder 2>/dev/null || true
+              addgroup builder abuild 2>/dev/null || true
               chown -R builder /work
-              su builder -c "abuild-keygen -a -n && cd /work && abuild -r"
-              cp /home/builder/packages/*/*.apk /work/out/
+              su - builder -c "abuild-keygen -a -n && cd /work && REPODEST=/tmp/apk abuild -r"
+              cp /tmp/apk/*/*/box-*.apk /work/out/
             '
           mv "out/box-${VERSION}-r0.apk" "out/box-${VERSION}-r0-${{ matrix.arch }}.apk"
           chmod -R a+rX out

@@ -8,6 +8,7 @@ url="https://github.com/Dacraezy1/box"
 license=('GPL-3.0-or-later')
 depends=()
 makedepends=('make' 'gcc')
+options=('!debug')
 source=("$url/archive/v$pkgver/box-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
