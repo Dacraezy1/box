@@ -15,11 +15,69 @@
 
 #include <errno.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
+
+#if defined(__has_include)
+#if __has_include(<linux/audit.h>) && \
+    __has_include(<linux/filter.h>) && \
+    __has_include(<linux/seccomp.h>)
+#define BOX_HAVE_LINUX_HEADERS 1
+#endif
+#else
+#define BOX_HAVE_LINUX_HEADERS 1
+#endif
+
+#ifdef BOX_HAVE_LINUX_HEADERS
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#else
+/*
+ * Debian/Ubuntu musl-tools omits the linux kernel header directory from
+ * musl-gcc's default include path; provide the stable UAPI definitions when
+ * those headers are absent.
+ */
+#define AUDIT_ARCH_X86_64  0xc000003eU
+#define AUDIT_ARCH_AARCH64 0xc00000b7U
+
+#define BPF_LD   0x00
+#define BPF_JMP  0x05
+#define BPF_RET  0x06
+#define BPF_W    0x00
+#define BPF_ABS  0x20
+#define BPF_JEQ  0x10
+#define BPF_JGE  0x30
+#define BPF_K    0x00
+
+#define BPF_STMT(code, k) { (unsigned short)(code), 0, 0, (k) }
+#define BPF_JUMP(code, k, jt, jf) { (unsigned short)(code), (jt), (jf), (k) }
+
+struct sock_filter {
+	uint16_t code;
+	uint8_t jt;
+	uint8_t jf;
+	uint32_t k;
+};
+
+struct sock_fprog {
+	unsigned short len;
+	struct sock_filter *filter;
+};
+
+#define SECCOMP_MODE_FILTER      2
+#define SECCOMP_RET_KILL_PROCESS 0x80000000U
+#define SECCOMP_RET_TRAP         0x00030000U
+#define SECCOMP_RET_ALLOW        0x7fff0000U
+
+struct seccomp_data {
+	int nr;
+	uint32_t arch;
+	uint64_t instruction_pointer;
+	uint64_t args[6];
+};
+#endif
 
 #if defined(__x86_64__)
 #define BOX_AUDIT_ARCH AUDIT_ARCH_X86_64
