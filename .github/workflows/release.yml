@@ -265,6 +265,7 @@ jobs:
           mkdir -p out
           set +e
           docker run --rm --platform "${{ matrix.platform }}" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -v "$PWD:/work" -w /work "${{ matrix.image }}" \
             sh -c '
               set -eu
@@ -274,6 +275,7 @@ jobs:
               chown -R builder /work
               runuser -u builder -- env HOME=/home/builder PKGDEST=/work/out \
                 sh -c "cd /work && makepkg -f --noconfirm --nocolor"
+              chown -R "$HOST_UID:$HOST_GID" /work/out
             ' > build.log 2>&1
           rc=$?
           cat build.log
@@ -282,7 +284,6 @@ jobs:
             echo "::error::${err}"
             exit "$rc"
           fi
-          chmod -R a+rX out
       - uses: actions/upload-artifact@v4
         with:
           name: arch-${{ matrix.arch }}
@@ -313,7 +314,8 @@ jobs:
           mkdir -p out
           set +e
           docker run --rm --platform "${{ matrix.platform }}" \
-            -e VERSION="$VERSION" -v "$PWD:/work" -w /work alpine:3.22 \
+            -e VERSION="$VERSION" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -v "$PWD:/work" -w /work alpine:3.22 \
             sh -c '
               set -eu
               apk add --no-cache alpine-sdk linux-headers
@@ -322,6 +324,7 @@ jobs:
               cp /root/.abuild/*.rsa.pub /etc/apk/keys/
               SRCDEST=/tmp/src REPODEST=/tmp/apk abuild -F -r
               find /tmp/apk -name "box-*.apk" -exec cp {} /work/out/ \;
+              chown -R "$HOST_UID:$HOST_GID" /work/out
             ' > build.log 2>&1
           rc=$?
           cat build.log
