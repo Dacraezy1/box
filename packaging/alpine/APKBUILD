@@ -20,4 +20,5 @@ build() {
 package() {
 	cd "$builddir"
 	make DESTDIR="$pkgdir" PREFIX=/usr install
+	gzip -9n "$pkgdir"/usr/share/man/man1/box.1
 }
